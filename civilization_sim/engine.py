@@ -101,19 +101,13 @@ def _weighted_choice(weights: Sequence[Tuple[str, float]], rng: random.Random) -
     return weights[-1][0]
 
 
-def _age_mix(rng: random.Random) -> List[int]:
-    """Create 50 aggregate people with randomized, ordered age-band counts."""
+def _age_mix(rng: random.Random, population: int = 250) -> List[int]:
+    """Create an aggregate population with randomized, ordered age-band counts."""
     oldest_count = rng.choice((1, 2))
-    target = 50 - oldest_count
-    valid: List[Tuple[int, int, int, int]] = []
+    target = population - oldest_count
     # Ordered counts: 10–17, 18–34, 0–9, then 35–50.
-    for first in range(1, target + 1):
-        for second in range(1, min(first, target) + 1):
-            for third in range(1, min(second, target) + 1):
-                fourth = target - first - second - third
-                if first > second > third > fourth >= 1:
-                    valid.append((first, second, third, fourth))
-    counts = rng.choice(valid) if valid else (20, 14, 9, target - 43)
+    counts = [round(target * share) for share in (0.43, 0.29, 0.18)]
+    counts.append(target - sum(counts))
 
     ages = [0] * AGE_MONTHS
 
@@ -219,10 +213,11 @@ class Simulation:
         self.state = SimulationState(
             year=0,
             elapsed_months=0,
-            age_months=_age_mix(self.rng),
+            age_months=_age_mix(self.rng, 250),
             attributes=attributes or Attributes(),
             nodes=_starting_nodes(self.rng),
         )
+        self.yearly_food_water_waste = {"food": 0.0, "water": 0.0}
 
     @staticmethod
     def _age_death_probability(age_months: int) -> float:
@@ -244,20 +239,18 @@ class Simulation:
         self.state.nodes.append(node)
         return node
 
-    def _apply_food_water_waste(self) -> List[str]:
+    def _apply_food_water_waste(self) -> None:
         """Halve food or water reserves that exceed five times the population."""
         state = self.state
         if state.population == 0:
-            return []
+            return
 
-        wasted = []
         limit = 5 * state.population
         for resource in ("food", "water"):
             if state.reserves[resource] > limit:
                 lost = state.reserves[resource] / 2
                 state.reserves[resource] /= 2
-                wasted.append(f"{lost:g} {resource} wasted from excess stores.")
-        return wasted
+                self.yearly_food_water_waste[resource] += lost
 
     def _apply_loss_chain(self, resource: str, base_percent: int) -> Tuple[str, int]:
         """Apply a population-scaled loss, falling through resources to people."""
@@ -304,11 +297,10 @@ class Simulation:
         current = state.reserves[resource]
         amount = max(1, math.floor(current * percentage / 100))
         state.reserves[resource] += amount
-        waste_events = self._apply_food_water_waste() if resource in ("food", "water") else []
+        if resource in ("food", "water"):
+            self._apply_food_water_waste()
         self._refresh_resource_buffers()
         result = f"{resource.title()} increased by {amount} units ({percentage:g}% gain)."
-        if waste_events:
-            result += " " + " ".join(waste_events)
         return result
 
     def _apply_indicator_events(self) -> Tuple[List[Event], int]:
@@ -331,11 +323,6 @@ class Simulation:
                 new_value = min(100.0, value + points)
                 state.attributes.set_value(attribute, new_value)
                 impact = self._apply_gain(resource, points)
-                score_note = (
-                    f"{attribute.title()} stayed at 100 due to its cap."
-                    if value >= 100
-                    else f"{attribute.title()} rose by {new_value - value:g} point(s) to {new_value:g}."
-                )
                 node_note = ""
                 if attribute == "curiosity":
                     found_count = points * 2
@@ -346,7 +333,7 @@ class Simulation:
                     )
                     node_note = f" The group explored {found_count} areas and found {found_count} node(s): {node_summary}."
                 events.append(Event(
-                    f"{title}: {story} {score_note} {impact}{node_note}",
+                    f"{title}: {story} {impact}{node_note}",
                     severity=5 + points,
                     major=False,
                 ))
@@ -374,14 +361,8 @@ class Simulation:
                         impact += f" The group lost {len(lost_nodes)} known node(s): {node_summary}."
                     else:
                         impact += " No known nodes were available to lose."
-                score_change = abs(new_value - value)
-                score_note = (
-                    f"{attribute.title()} stayed at 50, its midpoint."
-                    if score_change == 0
-                    else f"{attribute.title()} moved {score_change:g} point(s) toward 50 to {new_value:g}."
-                )
                 events.append(Event(
-                    f"{title}: {story} {score_note} The event used a {points}-point consequence scale. {impact}",
+                    f"{title}: {story} The event used a {points}-point consequence scale. {impact}",
                     severity=11 + points,
                     major=True,
                 ))
@@ -461,6 +442,7 @@ class Simulation:
         state.population_at_year_start = state.population
         state.food_shortage_months_this_year = 0
         state.water_shortage_months_this_year = 0
+        self.yearly_food_water_waste = {"food": 0.0, "water": 0.0}
         self._refresh_resource_buffers()
         all_events: List[Event] = []
         eligible_population = sum(state.age_months[18 * 12 : 36 * 12])
@@ -483,6 +465,14 @@ class Simulation:
         indicator_events, indicator_deaths = self._apply_indicator_events()
         all_events.extend(indicator_events)
         deaths += indicator_deaths
+        wasted_food = self.yearly_food_water_waste["food"]
+        wasted_water = self.yearly_food_water_waste["water"]
+        if wasted_food or wasted_water:
+            all_events.append(Event(
+                f"Food and water waste this year: {wasted_food:g} food and "
+                f"{wasted_water:g} water lost from excess stores.",
+                severity=1,
+            ))
         if not all_events:
             if state.population == 0:
                 all_events.append(Event("The civilization has no remaining population.", severity=10, major=True))
@@ -574,9 +564,7 @@ class Simulation:
         water_crisis = water_shortage >= max(1.0, population_at_start * 0.15)
         state.reserves["food"] = max(0.0, state.reserves["food"] - food_need)
         state.reserves["water"] = max(0.0, state.reserves["water"] - water_need)
-        waste_events = self._apply_food_water_waste()
-        for description in waste_events:
-            events.append(Event(description, severity=1))
+        self._apply_food_water_waste()
 
         attrition_factor = 1.0
         if food_shortage:

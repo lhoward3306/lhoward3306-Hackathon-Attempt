@@ -89,7 +89,7 @@ def print_attribute_values(attributes: Attributes) -> None:
 
 def run(seed: int | None = None) -> int:
     print("Civilization Simulator")
-    print("Starting roaming population: 50; no shelter or settlement.")
+    print("Starting roaming population: 250; no shelter or settlement.")
     attributes = collect_attributes()
     simulation = Simulation(attributes=attributes, seed=seed)
     print_status(simulation)

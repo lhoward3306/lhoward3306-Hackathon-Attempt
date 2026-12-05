@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050b18">
+  <title>Artificial Humanity — Civilization Simulation</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/hex-board.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark" aria-hidden="true">♟</div>
+    <div class="brand"><strong>Artificial Humanity</strong><span>Civilization Simulation</span></div>
+    <button class="mode-label" id="restart-simulation" type="button" title="Restart simulation">Simulation</button>
+    <div class="year-readout">Year <strong id="year">0</strong></div>
+    <button class="icon-button play-button" id="advance" aria-label="Advance one year" title="Advance one year">▶</button>
+    <button class="icon-button" id="open-settings" aria-label="Settings" title="Settings">⚙</button>
+  </header>
+
+  <main class="dashboard">
+    <section class="panel event-panel" aria-labelledby="event-heading">
+      <h2 id="event-heading"><span class="heading-icon">▤</span> Event Log</h2>
+      <div class="event-list" id="event-list" aria-live="polite"></div>
+    </section>
+
+    <section class="map-panel" aria-label="Civilization map">
+      <div class="map-toolbar"><span>KNOWN TERRITORY</span><div><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="reset-map" aria-label="Reset map view">⌖</button></div></div>
+      <div class="map-stage" id="map-stage">
+        <div class="map-layer" id="map-layer"></div>
+      </div>
+      <div class="map-caption"><span id="territory-count">7</span> known nodes <i></i> drag to pan · scroll to zoom</div>
+    </section>
+
+    <aside class="right-column">
+      <section class="panel alert-panel">
+        <h2><span class="heading-icon">⚠</span> Survival Alerts</h2>
+        <div class="indicator" id="dehydration-indicator">
+          <div class="indicator-row"><span class="indicator-icon water-icon">◆</span><span>Dehydration</span><strong id="dehydration-value">0%</strong></div>
+          <div class="bar"><span id="dehydration-bar"></span></div>
+          <small id="dehydration-detail">No current water shortage</small>
+        </div>
+        <div class="indicator" id="hunger-indicator">
+          <div class="indicator-row"><span class="indicator-icon food-icon">●</span><span>Hunger</span><strong id="hunger-value">0%</strong></div>
+          <div class="bar"><span id="hunger-bar"></span></div>
+          <small id="hunger-detail">0 shortage months in the last 8</small>
+        </div>
+      </section>
+
+      <section class="panel resources-panel">
+        <h2><span class="heading-icon">▰</span> Resources</h2>
+        <div id="resources-list"></div>
+      </section>
+
+      <section class="panel civilization-panel">
+        <h2><span class="heading-icon">♟</span> Civilization</h2>
+        <div class="metric-row"><span>♟</span><label>Population</label><strong id="population">250</strong></div>
+        <div class="metric-row"><span>⌂</span><label>Settlements</label><strong id="settlements">0</strong></div>
+        <div class="metric-row"><span>↗</span><label>Births this year</label><strong id="births">0</strong></div>
+        <div class="metric-row"><span>✖</span><label>Deaths this year</label><strong id="deaths">0</strong></div>
+        <div class="metric-row subtle-row"><span>◉</span><label>Resource inequality</label><strong id="inequality">50.0</strong></div>
+      </section>
+    </aside>
+
+    <section class="panel stats-panel">
+      <div class="stats-heading">
+        <h2><span class="heading-icon">▥</span> Statistics</h2>
+        <div class="tabs" role="tablist" aria-label="Statistics"><button class="tab active" data-chart="population" role="tab">Population</button><button class="tab" data-chart="settlements" role="tab">Settlements</button><button class="tab" data-chart="births-deaths" role="tab">Births &amp; Deaths</button><button class="tab" data-chart="life-expectancy" role="tab">Life Expectancy</button></div>
+      </div>
+      <div class="chart-wrap"><canvas id="chart" aria-label="Simulation statistics graph"></canvas></div>
+    </section>
+  </main>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form method="dialog" id="settings-form">
+      <div class="dialog-heading"><div><span class="eyebrow">CIVILIZATION CONFIGURATION</span><h2>Average traits</h2></div><button class="close-button" value="cancel" aria-label="Close">×</button></div>
+      <p>Set civilization-wide averages from 0 to 100. Changes apply to future years.</p>
+      <div class="trait-fields" id="trait-fields"></div>
+      <div class="dialog-actions"><button class="secondary-button" value="cancel">Cancel</button><button class="primary-button" id="save-settings" value="default">Save settings</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="intro-dialog" class="intro-dialog" aria-labelledby="intro-title">
+    <div class="intro-frame">
+      <header class="intro-header">
+        <h1 id="intro-title">Artificial Humanity</h1>
+        <p>What makes a civilization thrive?</p>
+      </header>
+
+      <section class="intro-overview">
+        <div class="intro-overview-icon" aria-hidden="true">
+          <svg class="dna-icon" viewBox="0 0 90 130" fill="none" aria-hidden="true">
+            <path d="M70 5C70 29 20 39 20 65s50 36 50 60M20 5c0 24 50 34 50 60s-50 36-50 60" />
+            <path d="M25 18h40M21 39h48M21 91h48M25 112h40" />
+          </svg>
+          <span class="intro-bars"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div>
+          <h2>A controlled civilization simulation</h2>
+          <p>Explore the factors that drive the survival, growth, and stability of human societies in a simulated environment. Configure population behavior and analyze the emergent results over time.</p>
+        </div>
+      </section>
+
+      <section class="intro-features" aria-label="Simulation features">
+        <article class="intro-feature">
+          <svg class="intro-feature-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M24 6h16M28 6v20L12 51a5 5 0 0 0 4 7h32a5 5 0 0 0 4-7L36 26V6M21 43h22M27 49h2m8-3h2" /></svg>
+          <h2>Experiment</h2>
+          <p>Modify the characteristics<br>of your population.</p>
+        </article>
+        <article class="intro-feature">
+          <svg class="intro-feature-icon people-icon" viewBox="0 0 100 64" fill="none" aria-hidden="true"><circle cx="50" cy="17" r="11"/><circle cx="20" cy="24" r="8"/><circle cx="80" cy="24" r="8"/><path d="M29 57V48c0-10 9-17 21-17s21 7 21 17v9H29ZM4 56v-8c0-8 6-13 15-13 4 0 7 1 10 4-4 4-6 9-6 15v2H4ZM77 56v-2c0-6-2-11-6-15 3-3 6-4 10-4 9 0 15 5 15 13v8H77Z" /></svg>
+          <h2>Observe</h2>
+          <p>Watch humanity gather resources, reproduce, and establish settlements.</p>
+        </article>
+        <article class="intro-feature">
+          <svg class="intro-feature-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M27 5h10l2 8a21 21 0 0 1 6 3l7-3 6 9-6 6a21 21 0 0 1 0 8l6 6-6 9-7-3a21 21 0 0 1-6 3l-2 8H27l-2-8a21 21 0 0 1-6-3l-7 3-6-9 6-6a21 21 0 0 1 0-8l-6-6 6-9 7 3a21 21 0 0 1 6-3l2-8Z"/><circle cx="32" cy="32" r="9"/></svg>
+          <h2>Adapt</h2>
+          <p>Respond to resource shortages, hunger, dehydration, and population changes.</p>
+        </article>
+      </section>
+
+      <p class="intro-question">Will your civilization flourish or collapse?</p>
+      <button id="begin-simulation" class="begin-button" type="button">Begin Simulation</button>
+    </div>
+  </dialog>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
