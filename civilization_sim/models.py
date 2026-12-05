@@ -57,6 +57,14 @@ class SimulationState:
     reserves: Dict[str, float] = field(
         default_factory=lambda: {resource: 0.0 for resource in RESOURCE_TYPES}
     )
+    reserve_buffers_unlocked: Dict[str, bool] = field(
+        default_factory=lambda: {resource: False for resource in RESOURCE_TYPES}
+    )
+    water_shortage_streak: int = 0
+    food_shortage_months: List[bool] = field(default_factory=list)
+    food_shortage_months_this_year: int = 0
+    water_shortage_months_this_year: int = 0
+    population_at_year_start: int = 0
     settlements: int = 0
     conflicts: int = 0
     sharing_events: int = 0
@@ -65,7 +73,6 @@ class SimulationState:
     deaths_total: int = 0
     lifespan_months_total: int = 0
     resource_inequality: float = 50.0
-    management_bonus: float = 0.0
     history: List[Dict[str, object]] = field(default_factory=list)
 
     @property

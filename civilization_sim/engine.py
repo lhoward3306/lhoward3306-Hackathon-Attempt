@@ -19,6 +19,17 @@ NODE_WEIGHTS: Tuple[Tuple[str, float], ...] = (
     ("iron", 3),
 )
 LOSS_ORDER = ("iron", "stone", "wood", "food", "water")
+FOOD_TRADE_SOURCES = (("wood", 2.0), ("stone", 4.0), ("iron", 12.0))
+WATER_TRADE_SOURCES = (("food", 2.0), ("wood", 4.0), ("stone", 8.0), ("iron", 24.0))
+RESOURCE_BUFFERS = {"food": 100.0, "water": 100.0, "wood": 100.0, "stone": 100.0, "iron": 25.0}
+RESOURCE_PRODUCTION_MODIFIERS = {"food": 1.0, "water": 1.0, "wood": 0.5, "stone": 0.3, "iron": 0.1}
+SHORTAGE_DEATH_RATES = (
+    (0, 10 * 12, 0.15),
+    (10 * 12, 18 * 12, 0.10),
+    (18 * 12, 35 * 12, 0.05),
+    (35 * 12, 51 * 12, 0.10),
+    (51 * 12, AGE_MONTHS, 0.15),
+)
 INDICATOR_EVENT_TEXT = {
     "intelligence": {
         "low": ("A failed harvest plan", "Poor calculations sent the group to the wrong fields, and stores ran short.", "food"),
@@ -196,12 +207,9 @@ def behavior_scores(attributes: Attributes) -> Dict[str, float]:
     high = {name: trait_highness(value) for name, value in attributes.as_dict().items()}
     return {
         **high,
-        "gathering_efficiency": _clamp(0.75 + 0.5 * high["intelligence"] + 0.15 * high["ambition"], 0.65, 1.4),
         "sharing": _clamp(0.01 + 0.22 * high["empathy"] + 0.14 * high["sociability"], 0.01, 0.4),
         "conflict": _clamp(0.005 + 0.16 * high["aggression"] + 0.08 * high["ambition"] - 0.05 * high["empathy"], 0.002, 0.3),
         "settlement": _clamp(0.003 + 0.09 * high["sociability"] + 0.09 * high["ambition"] - 0.035 * high["curiosity"], 0.001, 0.16),
-        "birth": _clamp(0.004 + 0.004 * high["sociability"] + 0.002 * high["empathy"], 0.002, 0.012),
-        "innovation": _clamp(0.01 + 0.12 * high["ambition"] * high["intelligence"], 0.005, 0.15),
     }
 
 
@@ -236,6 +244,21 @@ class Simulation:
         self.state.nodes.append(node)
         return node
 
+    def _apply_food_water_waste(self) -> List[str]:
+        """Halve food or water reserves that exceed five times the population."""
+        state = self.state
+        if state.population == 0:
+            return []
+
+        wasted = []
+        limit = 5 * state.population
+        for resource in ("food", "water"):
+            if state.reserves[resource] > limit:
+                lost = state.reserves[resource] / 2
+                state.reserves[resource] /= 2
+                wasted.append(f"{lost:g} {resource} wasted from excess stores.")
+        return wasted
+
     def _apply_loss_chain(self, resource: str, base_percent: int) -> Tuple[str, int]:
         """Apply a population-scaled loss, falling through resources to people."""
         state = self.state
@@ -248,8 +271,11 @@ class Simulation:
             attempted.append(candidate)
             applied_percent = min(100.0, percentage)
             amount = math.floor(state.reserves[candidate] * applied_percent / 100)
+            if state.reserves[candidate] > 0 and amount < applied_percent:
+                amount = min(state.reserves[candidate], math.ceil(applied_percent))
             if amount > 0:
                 state.reserves[candidate] -= amount
+                self._refresh_resource_buffers()
                 fallback = "" if candidate == resource else f" {resource.title()} was unavailable, so the loss fell through to {candidate.title()}."
                 return (
                     f"Lost {applied_percent:g}% of {candidate} ({amount} units).{fallback}",
@@ -278,7 +304,12 @@ class Simulation:
         current = state.reserves[resource]
         amount = max(1, math.floor(current * percentage / 100))
         state.reserves[resource] += amount
-        return f"{resource.title()} increased by {amount} units ({percentage:g}% gain)."
+        waste_events = self._apply_food_water_waste() if resource in ("food", "water") else []
+        self._refresh_resource_buffers()
+        result = f"{resource.title()} increased by {amount} units ({percentage:g}% gain)."
+        if waste_events:
+            result += " " + " ".join(waste_events)
+        return result
 
     def _apply_indicator_events(self) -> Tuple[List[Event], int]:
         """Roll attribute-linked annual events and apply their effects."""
@@ -334,7 +365,7 @@ class Simulation:
                 impact, deaths = self._apply_loss_chain(resource, points)
                 event_deaths += deaths
                 if attribute == "curiosity" and low_side:
-                    nodes_to_lose = points // 2
+                    nodes_to_lose = points
                     lost_nodes = self._remove_nodes(nodes_to_lose)
                     if lost_nodes:
                         node_summary = ", ".join(
@@ -342,7 +373,7 @@ class Simulation:
                         )
                         impact += f" The group lost {len(lost_nodes)} known node(s): {node_summary}."
                     else:
-                        impact += " No nodes were lost after rounding down the severity."
+                        impact += " No known nodes were available to lose."
                 score_change = abs(new_value - value)
                 score_note = (
                     f"{attribute.title()} stayed at 50, its midpoint."
@@ -367,19 +398,87 @@ class Simulation:
             removed.append(self.state.nodes.pop(index))
         return removed
 
+    def _trade_down_for(self, resource: str, needed: float,
+                        sources: Sequence[Tuple[str, float]],
+                        protected_food: float = 0.0) -> List[Tuple[str, float, float]]:
+        """Convert higher-tier reserves into a resource to cover its shortfall."""
+        state = self.state
+        shortage = max(0.0, needed - state.reserves[resource])
+        trades: List[Tuple[str, float, float]] = []
+        for source, output_per_unit in sources:
+            available = state.reserves[source]
+            if source == "food":
+                available = max(0.0, available - protected_food)
+            used = min(available, shortage / output_per_unit)
+            if used <= 0:
+                continue
+            received = used * output_per_unit
+            state.reserves[source] -= used
+            state.reserves[resource] += received
+            shortage -= received
+            trades.append((source, used, received))
+            if shortage <= 1e-9:
+                break
+        self._refresh_resource_buffers()
+        return trades
+
+    def _refresh_resource_buffers(self) -> None:
+        """Unlock each reserve buffer after its reserve first exceeds its threshold."""
+        state = self.state
+        for resource, threshold in RESOURCE_BUFFERS.items():
+            if state.reserves[resource] > threshold:
+                state.reserve_buffers_unlocked[resource] = True
+
+    def _consumption_multiplier(self) -> float:
+        self._refresh_resource_buffers()
+        short_resources = sum(
+            1 for resource, threshold in RESOURCE_BUFFERS.items()
+            if self.state.reserve_buffers_unlocked[resource]
+            and self.state.reserves[resource] < threshold
+        )
+        return 1.1 ** short_resources
+
+    def _apply_shortage_mortality(self) -> Tuple[int, int]:
+        """Apply one shortage-trigger death rate within each age cohort."""
+        deaths = 0
+        lifespan_months = 0
+        for first_age, end_age, rate in SHORTAGE_DEATH_RATES:
+            for age in range(first_age, min(end_age, AGE_MONTHS)):
+                count = self.state.age_months[age]
+                if count <= 0:
+                    continue
+                age_deaths = _binomial(count, rate, self.rng)
+                if age_deaths:
+                    self.state.age_months[age] -= age_deaths
+                    deaths += age_deaths
+                    lifespan_months += age_deaths * age
+        return deaths, lifespan_months
+
     def advance_year(self) -> Tuple[Event, List[Event]]:
         """Run twelve internal monthly steps and return one annual headline."""
         state = self.state
         state.year += 1
+        state.population_at_year_start = state.population
+        state.food_shortage_months_this_year = 0
+        state.water_shortage_months_this_year = 0
+        self._refresh_resource_buffers()
         all_events: List[Event] = []
-        births = 0
+        eligible_population = sum(state.age_months[18 * 12 : 36 * 12])
+        births = math.ceil(
+            eligible_population * 0.08 * (1 + 0.25 * math.log(1 + state.settlements))
+        )
+        state.age_months[0] += births
+        state.births_total += births
+        if births:
+            all_events.append(Event(
+                f"{births} birth(s) added to the youngest age group.", severity=2
+            ))
         deaths = 0
         for _ in range(12):
             if state.population == 0:
                 break
-            events, month_births, month_deaths = self._advance_month()
+            events, _, month_deaths = self._advance_month()
             all_events.extend(events)
-            births += month_births
             deaths += month_deaths
         indicator_events, indicator_deaths = self._apply_indicator_events()
         all_events.extend(indicator_events)
@@ -395,6 +494,8 @@ class Simulation:
             "births": births,
             "deaths": deaths,
             "population": state.population,
+            "food_shortage_months": state.food_shortage_months_this_year,
+            "water_shortage_months": state.water_shortage_months_this_year,
             "headline": headline.description,
         })
         return headline, all_events
@@ -410,39 +511,72 @@ class Simulation:
         scores = behavior_scores(state.attributes)
         events: List[Event] = []
         node_counts = {resource: state.nodes.count(resource) for resource in RESOURCE_TYPES}
-
-        # Infinite nodes supply finite monthly gathering actions; stored reserves
-        # remain finite and are consumed or used by the civilization.
-        gathering_rates = {"food": 0.68, "water": 0.76, "wood": 0.22, "stone": 0.12, "iron": 0.07}
-        for resource, base_rate in gathering_rates.items():
-            count = node_counts[resource]
-            if count == 0:
-                continue
-            node_factor = min(1.0, 0.72 + 0.18 * (count - 1))
-            rate = _clamp(
-                base_rate * (scores["gathering_efficiency"] + state.management_bonus) * node_factor,
-                0.0,
-                0.95,
+        monthly_output = {
+            resource: (
+                count
+                * state.population_at_year_start
+                * RESOURCE_PRODUCTION_MODIFIERS[resource]
+                / 12
             )
-            gatherers = _binomial(population_at_start, rate, self.rng)
-            amount = sum(self.rng.randint(1, 3) for _ in range(gatherers))
-            state.reserves[resource] += amount
-            if amount:
-                events.append(Event(f"The group gathered {amount} {resource}.", severity=1))
+            for resource, count in node_counts.items()
+        }
+        reserves_before_production = dict(state.reserves)
+        buffers_before_production = dict(state.reserve_buffers_unlocked)
 
-        food_need = population_at_start * 1.0
-        water_need = population_at_start * 1.0
-        food_shortage = max(0.0, food_need - state.reserves["food"])
-        water_shortage = max(0.0, water_need - state.reserves["water"])
+        def produce_and_cover_needs(production_multiplier: float):
+            state.reserves = dict(reserves_before_production)
+            state.reserve_buffers_unlocked = dict(buffers_before_production)
+            for resource, amount in monthly_output.items():
+                state.reserves[resource] += amount * production_multiplier
+            self._refresh_resource_buffers()
+
+            consumption_multiplier = self._consumption_multiplier()
+            food_need = population_at_start * (3.0 / 12) * consumption_multiplier
+            water_need = population_at_start * (3.0 / 12) * consumption_multiplier
+            food_trades = self._trade_down_for(
+                "food", food_need, FOOD_TRADE_SOURCES
+            )
+            water_trades = self._trade_down_for(
+                "water", water_need, WATER_TRADE_SOURCES,
+                protected_food=food_need,
+            )
+            food_shortage = max(0.0, food_need - state.reserves["food"])
+            water_shortage = max(0.0, water_need - state.reserves["water"])
+            return (food_need, water_need, food_shortage, water_shortage,
+                    food_trades, water_trades)
+
+        (food_need, water_need, food_shortage, water_shortage,
+         food_trades, water_trades) = produce_and_cover_needs(1.0)
+        if food_shortage or water_shortage:
+            (food_need, water_need, food_shortage, water_shortage,
+             food_trades, water_trades) = produce_and_cover_needs(0.9)
+        for source, used, received in food_trades:
+            events.append(Event(
+                f"The group traded {used:g} {source} down into {received:g} food to cover demand.",
+                severity=2,
+            ))
+        for source, used, received in water_trades:
+            events.append(Event(
+                f"The group traded {used:g} {source} down into {received:g} water to cover demand.",
+                severity=2,
+            ))
+        if food_shortage:
+            state.food_shortage_months_this_year += 1
+        if water_shortage:
+            state.water_shortage_months_this_year += 1
+
+        state.water_shortage_streak = state.water_shortage_streak + 1 if water_shortage else 0
+        state.food_shortage_months.append(bool(food_shortage))
+        state.food_shortage_months = state.food_shortage_months[-8:]
+        water_death_trigger = state.water_shortage_streak >= 2
+        food_death_trigger = sum(state.food_shortage_months) >= 4
         food_crisis = food_shortage >= max(1.0, population_at_start * 0.15)
         water_crisis = water_shortage >= max(1.0, population_at_start * 0.15)
         state.reserves["food"] = max(0.0, state.reserves["food"] - food_need)
         state.reserves["water"] = max(0.0, state.reserves["water"] - water_need)
-
-        births = _binomial(population_at_start, scores["birth"], self.rng)
-        state.age_months[0] += births
-        if births:
-            events.append(Event(f"{births} birth(s) added to the youngest age group.", severity=2))
+        waste_events = self._apply_food_water_waste()
+        for description in waste_events:
+            events.append(Event(description, severity=1))
 
         attrition_factor = 1.0
         if food_shortage:
@@ -452,6 +586,24 @@ class Simulation:
 
         deaths = 0
         lifespan_months = 0
+        if water_death_trigger:
+            shortage_deaths, age_sum = self._apply_shortage_mortality()
+            deaths += shortage_deaths
+            lifespan_months += age_sum
+            events.append(Event(
+                f"Dehydration mortality affected the age cohorts: {shortage_deaths} death(s).",
+                severity=10,
+                major=True,
+            ))
+        if food_death_trigger:
+            shortage_deaths, age_sum = self._apply_shortage_mortality()
+            deaths += shortage_deaths
+            lifespan_months += age_sum
+            events.append(Event(
+                f"Starvation mortality affected the age cohorts: {shortage_deaths} death(s).",
+                severity=10,
+                major=True,
+            ))
         next_ages = [0] * AGE_MONTHS
         for age, count in enumerate(state.age_months):
             if count <= 0:
@@ -466,7 +618,6 @@ class Simulation:
                 deaths += survivors
                 lifespan_months += survivors * age
         state.age_months = next_ages
-        state.births_total += births
         if deaths:
             state.deaths_total += deaths
             state.lifespan_months_total += lifespan_months
@@ -474,9 +625,9 @@ class Simulation:
             reason = "amid shortages" if food_shortage or water_shortage else "from age-related causes"
             events.append(Event(f"{deaths} people died {reason}.", severity=8 if major else 3, major=major))
         if food_shortage:
-            events.append(Event("Food reserves ran short during the year.", severity=9 if food_crisis else 3, major=food_crisis))
+            events.append(Event("Starvation: the community did not meet its food requirement this month.", severity=9 if food_crisis else 3, major=food_crisis))
         if water_shortage:
-            events.append(Event("Water reserves ran short during the year.", severity=10 if water_crisis else 4, major=water_crisis))
+            events.append(Event("Dehydration: the community did not meet its water requirement this month.", severity=10 if water_crisis else 4, major=water_crisis))
 
         # Social outcomes are calculated over aggregate community groups.
         group_count = max(1, state.population // 10)
@@ -501,17 +652,23 @@ class Simulation:
                 major=conflicts >= 2 or casualties > 0,
             ))
 
-        innovation = _binomial(max(1, state.population // 15), scores["innovation"], self.rng)
-        if innovation:
-            state.management_bonus = min(0.3, state.management_bonus + 0.02 * innovation)
-            events.append(Event("An innovative practice improved future resource management.", severity=4))
-
-        if state.reserves["wood"] >= 30 and state.reserves["stone"] >= 12 and state.population >= 20:
+        self._refresh_resource_buffers()
+        settlement_count = state.settlements
+        wood_cost = 50 + 5 * settlement_count
+        stone_cost = 30 + 3 * settlement_count
+        wood_buffer = 100 if state.reserve_buffers_unlocked["wood"] else 0
+        stone_buffer = 100 if state.reserve_buffers_unlocked["stone"] else 0
+        if (
+            state.reserves["wood"] >= wood_cost + wood_buffer
+            and state.reserves["stone"] >= stone_cost + stone_buffer
+            and state.population >= 20
+        ):
             settlement_attempts = _binomial(max(1, state.population // 20), scores["settlement"], self.rng)
             if settlement_attempts:
                 state.settlements += 1
-                state.reserves["wood"] -= 30
-                state.reserves["stone"] -= 12
+                state.reserves["wood"] -= wood_cost
+                state.reserves["stone"] -= stone_cost
+                self._refresh_resource_buffers()
                 events.append(Event("The roaming group established a settlement.", severity=8, major=True))
 
         state.resource_inequality = _clamp(
@@ -523,7 +680,7 @@ class Simulation:
             100,
         )
 
-        return events, births, deaths
+        return events, 0, deaths
 
     def _remove_people(self, count: int) -> Tuple[int, int]:
         remaining = count
@@ -548,14 +705,16 @@ class Simulation:
             "births": state.births_this_year,
             "deaths": state.deaths_this_year,
             "average_lifespan_years": state.average_lifespan_years,
-            "reserves": dict(state.reserves),
+            "reserves": {resource: round(amount) for resource, amount in state.reserves.items()},
+            "reserve_buffers_unlocked": dict(state.reserve_buffers_unlocked),
             "settlements": state.settlements,
             "conflicts": state.conflicts,
             "sharing_events": state.sharing_events,
             "resource_inequality": state.resource_inequality,
-            "management_bonus": state.management_bonus,
             "territory_explored": state.territory_explored,
             "nodes": list(state.nodes),
             "age_bands": state.counts_by_age_band(),
+            "food_shortage_months": state.food_shortage_months_this_year,
+            "water_shortage_months": state.water_shortage_months_this_year,
             "attributes": state.attributes.as_dict(),
         }
