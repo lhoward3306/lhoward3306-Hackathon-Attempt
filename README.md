@@ -1,8 +1,10 @@
 # Civilization Simulator
 
-A terminal-based civilization simulator built with Python's standard library.
+A civilization simulator built with Python's standard library, with terminal and browser interfaces.
 
 ## Run it
+
+### Terminal UI
 
 ```sh
 python3 run_simulator.py
@@ -14,7 +16,7 @@ For a repeatable randomized start and run, pass a seed:
 python3 run_simulator.py --seed 42
 ```
 
-At startup, enter six civilization-wide attribute averages from 0 to 100. The simulation begins with 50 people, no shelter or settlement, and seven known nearby nodes. The age mix and node types are randomized; the starting nodes always include water.
+At startup, enter six civilization-wide attribute averages from 0 to 100. The simulation begins with 250 people, no shelter or settlement, and seven known nearby nodes. The age mix and node types are randomized; the starting nodes always include water.
 
 Advance one year at a time by pressing Enter. Each annual turn processes twelve internal monthly steps, then displays one headline and the updated civilization indicators. Major events pause for acknowledgment. Attribute averages can be changed between years with comma-separated assignments, for example:
 
@@ -23,6 +25,26 @@ empathy=70, curiosity=45, aggression=30
 ```
 
 Press Enter at the change prompt to keep the current averages, or enter `q` to quit.
+
+### Browser UI
+
+```sh
+python3 run_ui.py
+```
+
+After the server starts, open the URL printed in the terminal in your browser. To use a different port:
+
+```sh
+python3 run_ui.py --port 8080
+```
+
+Stop the browser UI with `Ctrl+C` in the terminal where it is running.
+
+For a repeatable browser simulation, pass a seed:
+
+```sh
+python3 run_ui.py --seed 42
+```
 
 ## Model notes
 
