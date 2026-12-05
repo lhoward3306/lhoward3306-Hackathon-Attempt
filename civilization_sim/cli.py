@@ -69,7 +69,14 @@ def print_status(simulation: Simulation, headline: str | None = None) -> None:
     lifespan_text = f"{lifespan:.1f} years" if lifespan is not None else "not enough deaths yet"
     print(f"Population: {state.population} | Births this year: {state.births_this_year} | Deaths this year: {state.deaths_this_year}")
     print(f"Average lifespan (observed deaths): {lifespan_text}")
-    print("Resource reserves: " + " | ".join(f"{resource.title()}: {state.reserves[resource]:.0f}" for resource in RESOURCE_TYPES))
+    print("Resource reserves: " + " | ".join(f"{resource.title()}: {round(state.reserves[resource])}" for resource in RESOURCE_TYPES))
+    if state.history:
+        latest = state.history[-1]
+        print(
+            "Shortages this year: "
+            f"Starvation in {latest['food_shortage_months']} month(s) | "
+            f"Dehydration in {latest['water_shortage_months']} month(s)"
+        )
     print(f"Settlements: {state.settlements} | Conflicts: {state.conflicts} | Sharing events: {state.sharing_events}")
     print(f"Resource inequality: {state.resource_inequality:.1f}/100 | Territory explored: {state.territory_explored}")
     print("Age cohorts: " + " | ".join(f"{band}: {count}" for band, count in state.counts_by_age_band().items()))
