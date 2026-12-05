@@ -49,7 +49,8 @@ class Event:
 
 @dataclass
 class SimulationState:
-    month: int
+    year: int
+    elapsed_months: int
     age_months: List[int]
     attributes: Attributes
     nodes: List[str]
@@ -72,13 +73,13 @@ class SimulationState:
         return sum(self.age_months)
 
     @property
-    def births_this_month(self) -> int:
+    def births_this_year(self) -> int:
         if not self.history:
             return 0
         return int(self.history[-1]["births"])
 
     @property
-    def deaths_this_month(self) -> int:
+    def deaths_this_year(self) -> int:
         if not self.history:
             return 0
         return int(self.history[-1]["deaths"])

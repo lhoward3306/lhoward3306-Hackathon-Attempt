@@ -62,12 +62,12 @@ def _apply_attribute_changes(simulation: Simulation, raw: str) -> bool:
 def print_status(simulation: Simulation, headline: str | None = None) -> None:
     state = simulation.state
     if headline:
-        print(f"\n{'=' * 68}\nMONTH {state.month} HEADLINE: {headline}")
+        print(f"\n{'=' * 68}\nYEAR {state.year} HEADLINE: {headline}")
     else:
-        print(f"\n{'=' * 68}\nCIVILIZATION STATUS — month {state.month}")
+        print(f"\n{'=' * 68}\nCIVILIZATION STATUS — year {state.year}")
     lifespan = state.average_lifespan_years
     lifespan_text = f"{lifespan:.1f} years" if lifespan is not None else "not enough deaths yet"
-    print(f"Population: {state.population} | Births this month: {state.births_this_month} | Deaths this month: {state.deaths_this_month}")
+    print(f"Population: {state.population} | Births this year: {state.births_this_year} | Deaths this year: {state.deaths_this_year}")
     print(f"Average lifespan (observed deaths): {lifespan_text}")
     print("Resource reserves: " + " | ".join(f"{resource.title()}: {state.reserves[resource]:.0f}" for resource in RESOURCE_TYPES))
     print(f"Settlements: {state.settlements} | Conflicts: {state.conflicts} | Sharing events: {state.sharing_events}")
@@ -91,11 +91,11 @@ def run(seed: int | None = None) -> int:
         print(f"Random seed: {seed}")
 
     while simulation.state.population > 0:
-        raw = input("\nPress Enter to advance one month, or type q to quit: ").strip()
+        raw = input("\nPress Enter to advance one year, or type q to quit: ").strip()
         if raw.lower() in {"q", "quit", "exit"}:
             print("Simulation ended by user.")
             return 0
-        headline, events = simulation.advance_month()
+        headline, events = simulation.advance_year()
         print_status(simulation, headline.description)
         if headline.major:
             print("MAJOR EVENT — the simulation is paused. Press Enter to review and continue.")
@@ -103,9 +103,9 @@ def run(seed: int | None = None) -> int:
         else:
             other_count = max(0, len(events) - 1)
             if other_count:
-                print(f"{other_count} other outcome(s) occurred this month.")
+                print(f"{other_count} other outcome(s) occurred this year.")
         print_attribute_values(simulation.state.attributes)
-        changes = input("Change averages for next month (name=value, comma-separated), or Enter to keep them; q to quit: ")
+        changes = input("Change averages for next year (name=value, comma-separated), or Enter to keep them; q to quit: ")
         if not _apply_attribute_changes(simulation, changes):
             print("Simulation ended by user.")
             return 0
